@@ -1,0 +1,28 @@
+[build-system]
+requires = ["scikit-build-core>=0.10,<1", "nanobind>=2.4,<3"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "pixie-py"
+version = "0.1.0"
+description = "Python experimentation tools for Pixie succinct data structures"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+
+[project.urls]
+Repository = "https://github.com/Malkovsky/pixie-py"
+Issues = "https://github.com/Malkovsky/pixie-py/issues"
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+visualization = ["graphviz>=0.20"]
+
+[tool.scikit-build]
+cmake.build-type = "Release"
+wheel.packages = ["src/pixie"]
+sdist.include = ["LICENSE", "CMakeLists.txt"]
+sdist.exclude = ["**/__pycache__/**", "**/*.pyc", "uv.lock"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
