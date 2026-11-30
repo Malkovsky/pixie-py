@@ -2,10 +2,15 @@ name: tests
 on: [push, pull_request]
 jobs:
   python:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        python: ['3.10', '3.12']
+        include:
+          - python: '3.10'
+            runner: ubuntu-latest
+          # The QEMU guest interpreter and loader must run below x86-64-v3.
+          - python: '3.12'
+            runner: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,7 +38,12 @@ jobs:
         if: matrix.python == '3.12'
         run: |
           sudo apt-get update && sudo apt-get install -y qemu-user
+          python_bin=$(command -v python)
           for pair in Nehalem:sse2 Haswell,-bmi2:avx2 Haswell:x86_64_v3; do
-            qemu-x86_64 -cpu "${pair%:*}" "$(command -v python)" -c \
+            cpu=${pair%:*}
+            echo "Checking bare Python on $cpu"
+            qemu-x86_64 -cpu "$cpu" "$python_bin" -I -S -c 'import sys; print(sys.version)'
+            echo "Checking Pixie dispatch on $cpu"
+            qemu-x86_64 -cpu "$cpu" "$python_bin" -c \
               'import pixie, sys; assert pixie._core.__name__ == "pixie._core_" + sys.argv[1]; assert len(pixie.BPTree("()")) == 1' "${pair#*:}"
           done
