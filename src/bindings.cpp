@@ -1,8 +1,10 @@
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/filesystem.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
+#include <pixie/io/staged_artifact.h>
 #include <pixie/tree/louds.h>
 #include <pixie/tree/traversal_context.h>
 
@@ -14,14 +16,14 @@
 #include <vector>
 
 namespace nb = nanobind;
-#include "native_dispatch.h"
 #include "encoding_input.h"
+#include "native_dispatch.h"
 using Owner = std::shared_ptr<const NativeTree>;
 
 // Handles are only produced by checked operations and retain their provenance.
 struct Node {
   Owner owner;
-  pixie::TreeNode handle;
+  pixie::tree::TreeNode handle;
 };
 
 struct Tree {
@@ -167,12 +169,12 @@ struct Context {
 struct NodeView {
   Owner owner;
   NativeTree::NodeView view;
-  NodeView(Owner backing, pixie::TreeNode node)
+  NodeView(Owner backing, pixie::tree::TreeNode node)
       : owner(std::move(backing)), view(owner->navigate(node)) {}
 };
 
 template <class T>
-pixie::TreeNode checked(const T& tree, const Node& node) {
+pixie::tree::TreeNode checked(const T& tree, const Node& node) {
   if (tree.owner != node.owner)
     throw std::invalid_argument("node belongs to another tree");
   return node.handle;
@@ -607,9 +609,10 @@ void bind_construction(nb::class_<Wrapper, Tree>& cls) {
   cls.def(
          "__init__",
          [](Wrapper* self, const std::string& source) {
-           constexpr auto encoding = std::is_same_v<Native, BP> ? InputEncoding::BP
+           constexpr auto encoding =
+               std::is_same_v<Native, BP>      ? InputEncoding::BP
                : std::is_same_v<Native, DFUDS> ? InputEncoding::DFUDS
-                                             : InputEncoding::LOUDS;
+                                               : InputEncoding::LOUDS;
            auto parsed = parse_native_encoding(source, encoding);
            new (self) Wrapper(std::make_shared<NativeTree>(
                Native(parsed.words, parsed.nodes)));
@@ -672,9 +675,11 @@ source : PointerTree
 }
 
 void bind_rmq(nb::module_& m);
+void bind_tree_artifacts(nb::module_& m);
 
-NB_MODULE(_core, m) {
+NB_MODULE(PIXIE_MODULE, m) {
   bind_rmq(m);
+  bind_tree_artifacts(m);
   m.attr("core_revision") = PIXIE_PY_CORE_REVISION;
   bind_pointer(m);
   nb::class_<Node>(
@@ -707,6 +712,20 @@ bool
     Whether both handles identify the same node in the same tree.)doc");
   nb::class_<Tree> base(
       m, "_Tree", "Immutable owning succinct tree with checked navigation.");
+  base.def(
+      "save",
+      [](const Tree& t, const std::filesystem::path& path) {
+        t.native().visit([&](const auto& tree) {
+          pixie::io::StagedArtifact(path, tree).commit();
+        });
+      },
+      nb::arg("path"),
+      R"doc(Write this tree with its native encoding and node numbers.
+
+Parameters
+----------
+path : path-like
+    Destination Pixie tree artifact.)doc");
   bind_navigation(base);
   nb::class_<LoudsTree, Tree> tree(
       m, "LoudsTree",

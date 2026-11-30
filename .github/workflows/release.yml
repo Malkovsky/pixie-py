@@ -54,13 +54,35 @@ jobs:
       - name: Check core revision
         run: |
           python - <<'PY'
-          import pathlib, re, pixie
-          expected = re.search(r'set\(PIXIE_REVISION ([0-9a-f]+)\)', pathlib.Path('CMakeLists.txt').read_text()).group(1)
+          import os, subprocess, pixie
+          tag = os.environ["GITHUB_REF_NAME"]
+          refs = subprocess.check_output(["git", "ls-remote", "https://github.com/Malkovsky/pixie.git",
+                                          f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"], text=True)
+          expected = refs.splitlines()[-1].split()[0]
           assert pixie.core_revision == expected, pixie.core_revision
           PY
 
+  wheels:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pypa/cibuildwheel@v3.3.0
+        env:
+          CIBW_BUILD: "cp3*-manylinux_x86_64"
+          CIBW_SKIP: "*t-*"
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          CIBW_ENVIRONMENT: CMAKE_ARGS="-DPIXIE_PY_DISPATCH=ON" CMAKE_BUILD_PARALLEL_LEVEL=2
+          CIBW_TEST_REQUIRES: pytest
+          CIBW_TEST_COMMAND: "python -m pytest {project}/tests"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-wheels
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
   publish:
-    needs: [build, test]
+    needs: [build, test, wheels]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -71,5 +93,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: release-distributions
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-wheels
           path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1

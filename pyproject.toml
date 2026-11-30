@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "pixie-py"
-version = "0.1.0"
+version = "1.2.0"
 description = "Python experimentation tools for Pixie succinct data structures"
 readme = "README.md"
 license = { file = "LICENSE" }

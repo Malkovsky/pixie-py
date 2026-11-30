@@ -12,5 +12,28 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install '.[test]'
+        env:
+          CMAKE_ARGS: ${{ matrix.python == '3.12' && '-DPIXIE_PY_DISPATCH=ON' || '-DPIXIE_PY_DISPATCH=OFF' }}
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
+      - name: Check out CLI for interchange tests
+        if: matrix.python == '3.12'
+        uses: actions/checkout@v4
+        with:
+          repository: Malkovsky/pixie-cli
+          path: cli
+      - name: Build CLI for interchange tests
+        if: matrix.python == '3.12'
+        run: |
+          cmake -S cli -B "$RUNNER_TEMP/cli" -DCMAKE_BUILD_TYPE=Release -DPIXIE_CLI_TESTS=OFF
+          cmake --build "$RUNNER_TEMP/cli" --target pixie_cli --parallel 2
+          echo "PIXIE_CLI=$RUNNER_TEMP/cli/pixie" >> "$GITHUB_ENV"
       - run: python -m pytest
       - run: python examples/louds.py
+      - name: Exercise import dispatch on older CPUs
+        if: matrix.python == '3.12'
+        run: |
+          sudo apt-get update && sudo apt-get install -y qemu-user
+          for pair in Nehalem:sse2 Haswell,-bmi2:avx2 Haswell:x86_64_v3; do
+            qemu-x86_64 -cpu "${pair%:*}" "$(command -v python)" -c \
+              'import pixie, sys; assert pixie._core.__name__ == "pixie._core_" + sys.argv[1]; assert len(pixie.BPTree("()")) == 1' "${pair#*:}"
+          done

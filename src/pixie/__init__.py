@@ -1,12 +1,21 @@
 """Owning succinct trees and bounded traversal for interactive exploration."""
 from ._core import (
-    _Tree, RMQ, LoudsTree, BPTree, DFUDSTree, Node, TreeView, NodeView, RootNavigationIndex,
+    Tree, NavigationContext, NavigationIndex, TreePart, Permutation, _Tree, RMQ, LoudsTree, BPTree, DFUDSTree, Node, TreeView, NodeView, RootNavigationIndex,
     TreeTraversalContext, DecodedTree, PointerTree, PointerNode, core_revision,
 )
-from .visualization import to_dot, visualize
+from .visualization import _part_summary, _tree_repr_pretty, _tree_summary, to_dot, visualize
+
+Tree.__str__ = _tree_summary
+Tree._repr_pretty_ = _tree_repr_pretty
+Tree.visualize = visualize
+TreePart.to_dot = to_dot
+TreePart.visualize = visualize
+TreePart.__repr__ = _part_summary
+TreePart.__str__ = _part_summary
+TreePart._repr_pretty_ = _tree_repr_pretty
 
 __all__ = [
-    "RMQ", "LoudsTree", "BPTree", "DFUDSTree", "Node", "PointerTree", "PointerNode", "TreeView", "NodeView", "RootNavigationIndex",
+    "Tree", "NavigationContext", "NavigationIndex", "TreePart", "Permutation", "RMQ", "LoudsTree", "BPTree", "DFUDSTree", "Node", "PointerTree", "PointerNode", "TreeView", "NodeView", "RootNavigationIndex",
     "TreeTraversalContext", "DecodedTree", "core_revision", "to_dot", "visualize",
 ]
 

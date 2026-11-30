@@ -172,3 +172,78 @@ def test_bracket_wide_and_deep_truncation(cls):
         assert '...' in lines[-2]
         assert lines[-1].split() == ['0', '1', '2', '3', '4']
         assert len(lines[-2]) < 100
+
+
+def test_artifact_tree_notebook_text(tmp_path):
+    tree, permutation = pixie.Tree.from_json({"parents": [2, 2]})
+    tree.save(tmp_path / "tree.px")
+    loaded = pixie.Tree.load(tmp_path / "tree.px", permutation=permutation)
+    output = []
+    loaded._repr_pretty_(types.SimpleNamespace(text=output.append), False)
+    assert output == [" 2\n┌┴─┐\n0  1"]
+
+
+def test_artifact_tree_visualize(monkeypatch):
+    monkeypatch.setitem(sys.modules, 'graphviz', types.SimpleNamespace(Source=lambda text: text))
+    tree, mapping = pixie.Tree.from_json({'parents': [2, 2]})
+    tree = tree.with_permutation(mapping)
+    assert tree.visualize() == tree.to_dot()
+    assert tree.visualize(max_nodes=1) == tree.to_dot(max_nodes=1)
+
+
+def test_scan_visualizes_incomplete_nodes_and_forest_roots(monkeypatch):
+    # Root 2 has one leaf and one branch whose children span two forest units.
+    rows = [[], [*range(3, 303)], [0, 1]] + [[] for _ in range(300)]
+    tree, ids = pixie.Tree.from_json({"children": rows}, to="fc")
+    ctx = tree.with_permutation(ids).traversal_context()
+    part = ctx.scan(2)
+    dot = part.to_dot()
+    assert 'n1 [label="1", style=dashed, color="red"' in dot
+    assert 'n0 [label="0"];' in dot
+    assert 'n2 -> n1;' in dot
+    assert '...' not in dot
+    assert 'label="..."' in part.to_dot(max_nodes=1)
+
+    forest = ctx.scan(3)
+    assert len(forest.roots) > 2
+    bounded = forest.to_dot(max_nodes=2)
+    for root in forest.roots[:2]:
+        assert f'n{root} [label="{root}"];' in bounded
+    assert 'omitted_roots' in bounded and ' -> ' not in bounded
+    monkeypatch.setitem(sys.modules, 'graphviz', None)
+    output = []
+    part._repr_pretty_(types.SimpleNamespace(text=output.append), False)
+    assert output == [part.to_text()]
+    assert str(part) == "TreePart(encoding='fc', size=3, roots=1, id_bounds=(0, 2))"
+    assert not hasattr(part, "_repr_mimebundle_")
+
+
+def test_part_text_marks_boundaries_and_omissions():
+    rows = [[], list(range(3, 303)), [0, 1]] + [[] for _ in range(300)]
+    tree, ids = pixie.Tree.from_json({"children": rows}, to="fc")
+    reader = tree.with_permutation(ids).traversal_context()
+    part = reader.scan(2)
+    assert part.to_text().splitlines()[-1] == "0  1*"
+    assert part.to_text(root=1) == "1*"
+    assert part.to_text(root=0) == "0"
+    assert part.to_text(max_nodes=1).splitlines()[-1] == "..."
+    with pytest.raises(IndexError):
+        part.to_text(root=3)
+    with pytest.raises(ValueError):
+        part.to_text(max_nodes=0)
+
+    forest = reader.scan(3)
+    a, b = forest.roots[:2]
+    assert forest.to_text(max_nodes=2) == f"{a}  {b}  ..."
+    assert forest.to_text(root=b) == str(b)
+
+
+@pytest.mark.parametrize("encoding", ["bp", "dfuds", "louds", "fc"])
+def test_complete_part_text_matches_tree(encoding):
+    native, perm = pixie.Tree.from_json({"parents": [3, 3, 0]}, to=encoding)
+    tree = native.with_permutation(perm)
+    part = tree.traversal_context().scan(tree.root)
+    for root in (None, 0, 2):
+        for limit in (1, 3, 50):
+            assert part.to_text(root=root, max_nodes=limit) == tree.to_text(
+                root=root, max_nodes=limit)

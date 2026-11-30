@@ -6,7 +6,7 @@ def to_dot(tree, *, max_nodes=50):
 
     Parameters
     ----------
-    tree : succinct tree, PointerTree, TreeView, RootNavigationIndex or DecodedTree
+    tree : Tree, TreePart, succinct tree, PointerTree, TreeView, RootNavigationIndex or DecodedTree
         Topology to display. Partial trees show only represented nodes.
     max_nodes : int, optional
         Positive limit on tree nodes, including the root. Defaults to 50.
@@ -15,7 +15,7 @@ def to_dot(tree, *, max_nodes=50):
     Returns
     -------
     str
-        DOT text. Incomplete nodes are dashed. Each parent with omitted children
+        DOT text. Red dashed outlines mark incomplete child lists. Each parent with omitted children
         has one extra child labeled "...".
         No optional packages are required.
 
@@ -24,31 +24,38 @@ def to_dot(tree, *, max_nodes=50):
     ValueError
         The display limit is less than one.
     """
+    from . import Tree, TreePart
+    if isinstance(tree, Tree):
+        return tree.to_dot(max_nodes=max_nodes)
     if max_nodes < 1:
         raise ValueError("max_nodes must be positive")
-    root = tree.root
-    lines = ['digraph tree {', '  node [shape=circle];']
-    if root is None:
-        return '\n'.join(lines + ['}'])
-    queue = [root]
+    part = isinstance(tree, TreePart)
+    roots = tree.roots if part else ([] if tree.root is None else [tree.root])
+    queue = roots[:max_nodes]
+    lines = ['digraph tree {', '  graph [ordering=out];', '  node [shape=circle];']
+    if len(roots) > max_nodes:
+        lines.append('  omitted_roots [label="..."];')
     edges = []
-    incomplete = hasattr(tree, 'represented_children')
+    partial = part or hasattr(tree, 'represented_children')
     for node in queue:
-        complete = not incomplete or tree.children_complete(node)
-        style = '' if complete else ', style=dashed'
-        lines.append(f'  n{node.id} [label="{node.id}"{style}];')
+        node_id = node if part else node.id
+        style = ''
+        if partial and not tree.children_complete(node):
+            style = ', style=dashed, color="red", penwidth=2'
+        lines.append(f'  n{node_id} [label="{node_id}"{style}];')
         if hasattr(tree, 'degree'):
             children = (tree.child(node, i) for i in range(tree.degree(node)))
         else:
             children = iter(tree.represented_children(node))
         for child in children:
             if len(queue) == max_nodes:
-                placeholder = f"omitted_{node.id}"
+                placeholder = f"omitted_{node_id}"
                 lines.append(f'  {placeholder} [label="..."];')
-                edges.append(f'  n{node.id} -> {placeholder};')
+                edges.append(f'  n{node_id} -> {placeholder};')
                 break
             queue.append(child)
-            edges.append(f'  n{node.id} -> n{child.id};')
+            child_id = child if part else child.id
+            edges.append(f'  n{node_id} -> n{child_id};')
     lines.extend(edges)
     return '\n'.join(lines + ['}'])
 
@@ -58,7 +65,7 @@ def visualize(tree, *, max_nodes=50):
 
     Parameters
     ----------
-    tree : succinct tree, PointerTree, TreeView, RootNavigationIndex or DecodedTree
+    tree : Tree, TreePart, succinct tree, PointerTree, TreeView, RootNavigationIndex or DecodedTree
         Complete or represented partial topology to display.
     max_nodes : int, optional
         Positive limit on tree nodes, including the root. Defaults to 50.
@@ -79,6 +86,24 @@ def visualize(tree, *, max_nodes=50):
     """
     from graphviz import Source
     return Source(to_dot(tree, max_nodes=max_nodes))
+
+
+def _part_summary(part):
+    """Summarize the snapshot using inclusive bounds in its exposed numbering."""
+    nodes = part.nodes()
+    bounds = (min(nodes), max(nodes)) if nodes else None
+    return (f"TreePart(encoding={part.source_tree.encoding!r}, size={len(nodes)}, "
+            f"roots={len(part.roots)}, id_bounds={bounds})")
+
+
+def _tree_summary(tree):
+    """Describe the encoding, node count, and root in the current numbering."""
+    return f"Tree(encoding={tree.encoding!r}, size={len(tree)}, root={tree.root})"
+
+
+def _tree_repr_pretty(tree, printer, cycle):
+    """Display an artifact tree as multiline text in IPython."""
+    printer.text(tree.to_text())
 
 
 def _text_repr(tree):
