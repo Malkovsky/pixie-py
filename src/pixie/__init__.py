@@ -1,9 +1,22 @@
-"""Owning succinct trees and bounded traversal for interactive exploration."""
+"""Succinct ordered trees, bounded traversal, and static RMQ bindings for Pixie."""
 from ._core import (
-    Tree, NavigationContext, NavigationIndex, TreePart, Permutation, _Tree, RMQ, LoudsTree, BPTree, DFUDSTree, Node, TreeView, NodeView, RootNavigationIndex,
-    TreeTraversalContext, DecodedTree, PointerTree, PointerNode, core_revision,
+    NavigationContext,
+    NavigationIndex,
+    Permutation,
+    RMQ,
+    Tree,
+    TreeBuilder,
+    TreePart,
+    core_revision,
 )
-from .visualization import _part_summary, _tree_repr_pretty, _tree_summary, to_dot, visualize
+from .visualization import (
+    _builder_summary,
+    _part_summary,
+    _tree_repr_pretty,
+    _tree_summary,
+    to_dot,
+    visualize,
+)
 
 Tree.__str__ = _tree_summary
 Tree._repr_pretty_ = _tree_repr_pretty
@@ -13,15 +26,26 @@ TreePart.visualize = visualize
 TreePart.__repr__ = _part_summary
 TreePart.__str__ = _part_summary
 TreePart._repr_pretty_ = _tree_repr_pretty
+TreeBuilder.to_dot = to_dot
+TreeBuilder.visualize = visualize
+TreeBuilder.__repr__ = _builder_summary
+TreeBuilder.__str__ = _builder_summary
 
 __all__ = [
-    "Tree", "NavigationContext", "NavigationIndex", "TreePart", "Permutation", "RMQ", "LoudsTree", "BPTree", "DFUDSTree", "Node", "PointerTree", "PointerNode", "TreeView", "NodeView", "RootNavigationIndex",
-    "TreeTraversalContext", "DecodedTree", "core_revision", "to_dot", "visualize",
+    "NavigationContext",
+    "NavigationIndex",
+    "Permutation",
+    "RMQ",
+    "Tree",
+    "TreeBuilder",
+    "TreePart",
+    "core_revision",
+    "to_dot",
+    "visualize",
 ]
 
 # Nanobind formats signatures and argument errors from each type's module.
-# Keep the extension an implementation detail, including the shared stub base.
-_Tree.__module__ = __name__
+# Keep the compiled extension an implementation detail.
 for _name in __all__:
     _value = globals()[_name]
     if isinstance(_value, type):

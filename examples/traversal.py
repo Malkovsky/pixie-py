@@ -1,17 +1,17 @@
-"""Explore bounded LOUDS topology without losing earlier scan results."""
-from pixie import LoudsTree, RootNavigationIndex, TreeTraversalContext, to_dot
+"""Explore bounded LOUDS topology with a shared root navigation index."""
+from pixie import Tree, to_dot
 
-tree = LoudsTree.from_bp("((()())(()))")
-index = RootNavigationIndex(tree)
-context = TreeTraversalContext(tree, root_index=index)
-partial = context.fetch(tree.root, max_bits=8)
-complete = context.fetch(tree.root, max_bits=100)
+tree = Tree.from_bp("((()())(()))")
+louds, _ = tree.convert("louds")
+index = louds.root_navigation_index(budget_bytes=32768)
+context = louds.traversal_context(cache_bytes=64 * 1024, root_index=index)
+part = context.scan(louds.root)
 
-print(tree.parentheses())
-for node in partial.nodes():
-    print(node.id, "children complete:", partial.children_complete(node))
-print(to_dot(partial))
-assert len(complete) == len(tree)
-context.clear()
-del context, index, tree
-assert len(complete.tree_base()) == len(complete)
+print(louds.to_louds())
+assert part is not None
+for node in part.nodes():
+    print(node, "children complete:", part.children_complete(node))
+print(to_dot(part))
+assert context.fetch(louds.root)
+del context, index, louds
+assert len(part.source_tree) == len(tree)

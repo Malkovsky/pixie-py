@@ -6,7 +6,7 @@ def to_dot(tree, *, max_nodes=50):
 
     Parameters
     ----------
-    tree : Tree, TreePart, succinct tree, PointerTree, TreeView, RootNavigationIndex or DecodedTree
+    tree : Tree, TreePart, or TreeBuilder
         Topology to display. Partial trees show only represented nodes.
     max_nodes : int, optional
         Positive limit on tree nodes, including the root. Defaults to 50.
@@ -25,6 +25,7 @@ def to_dot(tree, *, max_nodes=50):
         The display limit is less than one.
     """
     from . import Tree, TreePart
+
     if isinstance(tree, Tree):
         return tree.to_dot(max_nodes=max_nodes)
     if max_nodes < 1:
@@ -32,32 +33,26 @@ def to_dot(tree, *, max_nodes=50):
     part = isinstance(tree, TreePart)
     roots = tree.roots if part else ([] if tree.root is None else [tree.root])
     queue = roots[:max_nodes]
-    lines = ['digraph tree {', '  graph [ordering=out];', '  node [shape=circle];']
+    lines = ["digraph tree {", "  graph [ordering=out];", "  node [shape=circle];"]
     if len(roots) > max_nodes:
         lines.append('  omitted_roots [label="..."];')
     edges = []
-    partial = part or hasattr(tree, 'represented_children')
-    for node in queue:
-        node_id = node if part else node.id
-        style = ''
-        if partial and not tree.children_complete(node):
+    for node_id in queue:
+        style = ""
+        if part and not tree.children_complete(node_id):
             style = ', style=dashed, color="red", penwidth=2'
         lines.append(f'  n{node_id} [label="{node_id}"{style}];')
-        if hasattr(tree, 'degree'):
-            children = (tree.child(node, i) for i in range(tree.degree(node)))
-        else:
-            children = iter(tree.represented_children(node))
-        for child in children:
+        for i in range(tree.degree(node_id)):
+            child_id = tree.child(node_id, i)
             if len(queue) == max_nodes:
                 placeholder = f"omitted_{node_id}"
                 lines.append(f'  {placeholder} [label="..."];')
-                edges.append(f'  n{node_id} -> {placeholder};')
+                edges.append(f"  n{node_id} -> {placeholder};")
                 break
-            queue.append(child)
-            child_id = child if part else child.id
-            edges.append(f'  n{node_id} -> n{child_id};')
+            queue.append(child_id)
+            edges.append(f"  n{node_id} -> n{child_id};")
     lines.extend(edges)
-    return '\n'.join(lines + ['}'])
+    return "\n".join(lines + ["}"])
 
 
 def visualize(tree, *, max_nodes=50):
@@ -65,7 +60,7 @@ def visualize(tree, *, max_nodes=50):
 
     Parameters
     ----------
-    tree : Tree, TreePart, succinct tree, PointerTree, TreeView, RootNavigationIndex or DecodedTree
+    tree : Tree, TreePart, or TreeBuilder
         Complete or represented partial topology to display.
     max_nodes : int, optional
         Positive limit on tree nodes, including the root. Defaults to 50.
@@ -85,6 +80,7 @@ def visualize(tree, *, max_nodes=50):
         The display limit is less than one.
     """
     from graphviz import Source
+
     return Source(to_dot(tree, max_nodes=max_nodes))
 
 
@@ -92,8 +88,10 @@ def _part_summary(part):
     """Summarize the snapshot using inclusive bounds in its exposed numbering."""
     nodes = part.nodes()
     bounds = (min(nodes), max(nodes)) if nodes else None
-    return (f"TreePart(encoding={part.source_tree.encoding!r}, size={len(nodes)}, "
-            f"roots={len(part.roots)}, id_bounds={bounds})")
+    return (
+        f"TreePart(encoding={part.source_tree.encoding!r}, size={len(nodes)}, "
+        f"roots={len(part.roots)}, id_bounds={bounds})"
+    )
 
 
 def _tree_summary(tree):
@@ -101,69 +99,35 @@ def _tree_summary(tree):
     return f"Tree(encoding={tree.encoding!r}, size={len(tree)}, root={tree.root})"
 
 
+def _builder_summary(builder):
+    """Describe the node count and root of a TreeBuilder."""
+    return f"TreeBuilder(size={len(builder)}, root={builder.root})"
+
+
 def _tree_repr_pretty(tree, printer, cycle):
-    """Display an artifact tree as multiline text in IPython."""
+    """Display a tree as multiline text in IPython."""
     printer.text(tree.to_text())
 
 
-def _text_repr(tree):
-    """Return encoding text or a short description of partial topology."""
-    if hasattr(tree, "parentheses"):
-        return tree.parentheses()
-    root = tree.root
-    root_id = None if root is None else root.id
-    return f"{type(tree).__name__}(root={root_id})"
-
-
-def _repr_mimebundle(tree, include=None, exclude=None):
-    """Render an optional SVG alongside the plain-text representation."""
-    def requested(mime):
-        return (include is None or mime in include) and (
-            exclude is None or mime not in exclude
-        )
-
-    bundle = {}
-    if requested("text/plain"):
-        bundle["text/plain"] = repr(tree)
-    if requested("image/svg+xml"):
-        try:
-            import graphviz
-        except ImportError:
-            return bundle
-        try:
-            bundle["image/svg+xml"] = visualize(tree).pipe(
-                format="svg", encoding="utf-8"
-            )
-        except (graphviz.ExecutableNotFound, graphviz.CalledProcessError, OSError):
-            pass
-    return bundle
-
-
-def _verbose_parentheses(tree, max_nodes):
-    """Return a bounded topology diagram."""
+def _louds_verbose(tree, max_nodes):
+    """Return a bounded indented topology diagram using the tree's exposed IDs."""
     if max_nodes < 1:
         raise ValueError("max_nodes must be positive")
-    from ._core import BPTree, DFUDSTree, TreeView
-    base = tree.tree_base() if isinstance(tree, TreeView) else tree
-    if isinstance(base, (BPTree, DFUDSTree)):
-        return _bracket_parentheses(
-            tree.parentheses(), max_nodes, isinstance(base, DFUDSTree)
-        )
     root = tree.root
     if root is None:
         return ""
     queue = [root]
     children_by_id = {}
-    for node in queue:
-        degree = tree.degree(node)
+    for node_id in queue:
+        degree = tree.degree(node_id)
         count = min(degree, max_nodes - len(queue))
-        children = [tree.child(node, i) for i in range(count)]
+        children = [tree.child(node_id, i) for i in range(count)]
         queue.extend(children)
-        children_by_id[node.id] = [child.id for child in children]
+        children_by_id[node_id] = list(children)
         if count < degree:
-            children_by_id[node.id].append(None)
+            children_by_id[node_id].append(None)
 
-    lines = [str(root.id)]
+    lines = [str(root)]
     stack = []
 
     def push_children(node_id, prefix):
@@ -171,7 +135,7 @@ def _verbose_parentheses(tree, max_nodes):
         for i in range(len(children) - 1, -1, -1):
             stack.append((children[i], prefix, i == len(children) - 1))
 
-    push_children(root.id, "")
+    push_children(root, "")
     while stack:
         node_id, prefix, last = stack.pop()
         label = "..." if node_id is None else str(node_id)
@@ -181,11 +145,11 @@ def _verbose_parentheses(tree, max_nodes):
     return "\n".join(lines)
 
 
-def _bracket_parentheses(encoding, max_nodes, dfuds):
-    """Draw box-drawing brackets over native subtree spans and label at most max_nodes preorder IDs."""
+def _bracket_parentheses(encoding, max_nodes, dfuds, labels=None):
+    """Draw box-drawing brackets over subtree spans and label at most max_nodes nodes."""
     spans = []
     stack = []
-    node_id = 0
+    preorder_idx = 0
     if dfuds:
         start = 0
         while start < len(encoding):
@@ -193,32 +157,34 @@ def _bracket_parentheses(encoding, max_nodes, dfuds):
             degree = close - start
             if stack:
                 stack[-1][0] -= 1
-            # Remaining children, start, record terminator, depth, node ID.
-            stack.append([degree, start, close, len(stack), node_id])
-            node_id += 1
+            node_label = preorder_idx if labels is None else labels[preorder_idx]
+            # Remaining children, start, record terminator, depth, preorder_idx, display label.
+            stack.append([degree, start, close, len(stack), preorder_idx, node_label])
+            preorder_idx += 1
             while stack and stack[-1][0] == 0:
-                _, begin, label, depth, number = stack.pop()
-                if number < max_nodes:
-                    spans.append((number, depth, begin, close, label))
+                _, begin, label_pos, depth, idx, node_label = stack.pop()
+                if idx < max_nodes:
+                    spans.append((node_label, depth, begin, close, label_pos))
             start = close + 1
     else:
         for position, char in enumerate(encoding):
             if char == "(":
-                stack.append((node_id, len(stack), position))
-                node_id += 1
+                node_label = preorder_idx if labels is None else labels[preorder_idx]
+                stack.append((preorder_idx, node_label, len(stack), position))
+                preorder_idx += 1
             else:
-                number, depth, begin = stack.pop()
-                if number < max_nodes:
-                    spans.append((number, depth, begin, position, begin))
+                idx, node_label, depth, begin = stack.pop()
+                if idx < max_nodes:
+                    spans.append((node_label, depth, begin, position, begin))
     if not spans:
         return ""
 
     # Keep selected records and bracket endpoints. Collapse omitted regions.
     visible = set()
-    for _, _, begin, end, label in spans:
-        visible.update((begin, end, label))
+    for _, _, begin, end, label_pos in spans:
+        visible.update((begin, end, label_pos))
         if dfuds:
-            visible.update(range(begin, min(label, begin + max_nodes)))
+            visible.update(range(begin, min(label_pos, begin + max_nodes)))
     tokens = []
     token_at = {}
     previous = -1
@@ -248,15 +214,17 @@ def _bracket_parentheses(encoding, max_nodes, dfuds):
         for _, depth, begin, end, _ in spans:
             if depth == level:
                 left, right = anchors[token_at[begin]], anchors[token_at[end]]
-                row[left:right + 1] = (
-                    ["│"] if left == right else list("┌" + "─" * (right - left - 1) + "┐")
+                row[left : right + 1] = (
+                    ["│"]
+                    if left == right
+                    else list("┌" + "─" * (right - left - 1) + "┐")
                 )
         lines.append("".join(row).rstrip())
     lines.append(" ".join(token.rjust(digits) for token in tokens))
-    labels = [" "] * width
-    for number, _, _, _, label in spans:
-        end = anchors[token_at[label]] + 1
+    labels_row = [" "] * width
+    for number, _, _, _, label_pos in spans:
+        end = anchors[token_at[label_pos]] + 1
         value = str(number)
-        labels[end - len(value):end] = value
-    lines.append("".join(labels).rstrip())
+        labels_row[end - len(value) : end] = value
+    lines.append("".join(labels_row).rstrip())
     return "\n".join(lines)

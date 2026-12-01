@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from pixie import BPTree, Permutation, Tree
+from pixie import Permutation, Tree
 
 
 FORMS = [
@@ -110,7 +110,7 @@ def test_empty_singleton_and_query_errors(tmp_path, encoding):
 
 def test_existing_tree_save(tmp_path):
     path = tmp_path / "native.px"
-    BPTree("(()())").save(path)
+    Tree.from_bp("(()())").save(path)
     assert Tree.load(path).children(0) == [1, 2]
 
 

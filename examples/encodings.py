@@ -1,15 +1,20 @@
 """Construct, convert, inspect and visualize the same topology in each encoding."""
-from pixie import BPTree, DFUDSTree, LoudsTree, PointerTree, TreeTraversalContext
+from pixie import Tree, TreeBuilder
 
-pointer = PointerTree("((())())")
-for tree in (pointer.to_louds(), pointer.to_bp(), pointer.to_dfuds()):
-    assert tree.to_bp().parentheses() == '((())())'
-    print(type(tree).__name__, tree.to_dot())
-    result = TreeTraversalContext(tree).fetch(tree.root, max_bits=64)
-    assert len(result) == 4
-    print(result.to_dot())
+builder = TreeBuilder()
+left = builder.add_node(0)
+builder.add_node(left)
+builder.add_node(0)
 
-assert BPTree.from_bp('110100').parentheses() == '(()())'
-assert DFUDSTree.from_bp('(()())').parentheses() == '(()))'
-assert LoudsTree.from_bp('(()())').parentheses() == '())(('
+for encoding in ("louds", "bp", "dfuds", "fc"):
+    tree, _ = builder.build(encoding)
+    assert tree.to_bp() == "((())())"
+    print(tree.encoding, tree.to_dot())
+    part = tree.traversal_context().scan(tree.root)
+    if part is not None:
+        print(part.to_dot())
+
+assert Tree.from_bp("110100").to_bp() == "(()())"
+assert Tree.from_bp("(()())").to_dfuds() == "(()))"
+assert Tree.from_bp("(()())").to_louds() == "((()))"
 # In a notebook, display tree.visualize(). Rendering requires Graphviz.

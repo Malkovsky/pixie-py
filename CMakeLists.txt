@@ -6,12 +6,10 @@ find_package(nanobind CONFIG REQUIRED)
 include(FetchContent)
 
 set(PIXIE_SOURCE_DIR "$ENV{PIXIE_SOURCE_DIR}" CACHE PATH "Optional local Pixie checkout")
-file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/pyproject.toml" version_line REGEX "^version = ")
-string(REGEX REPLACE "^version = \"([^\"]+)\"$" "\\1" pixie_version "${version_line}")
 # Consume public headers without importing the core's native CPU flags or tests.
 FetchContent_Declare(pixie
   GIT_REPOSITORY https://github.com/Malkovsky/pixie.git
-  GIT_TAG v${pixie_version}
+  GIT_TAG v1.2.0
   GIT_SHALLOW TRUE
   GIT_SUBMODULES ""
   SOURCE_SUBDIR pixie-py-headers-only)

@@ -1,8 +1,9 @@
-from pixie import LoudsTree
+from pixie import Tree
 
-tree = LoudsTree.from_bp("((())())")
-queue = [tree.root]
+tree = Tree.from_bp("((())())")
+louds, _ = tree.convert("louds")
+queue = [louds.root]
 for node in queue:
-    children = tree.children(node)
-    print(f"{node.id}: {[child.id for child in children]}")
+    children = louds.children(node)
+    print(f"{node}: {children}")
     queue.extend(children)

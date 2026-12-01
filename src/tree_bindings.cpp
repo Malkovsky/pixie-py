@@ -9,19 +9,26 @@
 #include <pixie/adapters/tree_display.h>
 #include <pixie/io/artifact_file.h>
 #include <pixie/io/staged_artifact.h>
+
+#include <algorithm>
+#include <limits>
 #include <sstream>
+#include <unordered_map>
+
+#include "encoding_input.h"
 
 namespace nb = nanobind;
 namespace {
-using pixie::adapters::RuntimeTree;
-using pixie::tree::OrderedAdjacency;
-using Perm = pixie::StaticPermutation;
-using Path = std::filesystem::path;
 using pixie::adapters::RuntimeInspection;
 using pixie::adapters::RuntimeRootIndex;
 using pixie::adapters::RuntimeTraversalContext;
+using pixie::adapters::RuntimeTree;
 using pixie::io::ArtifactFile;
 using pixie::io::StagedArtifact;
+using pixie::tree::OrderedAdjacency;
+using Perm = pixie::StaticPermutation;
+using Path = std::filesystem::path;
+
 template <class Tree>
 std::string display(const Tree& tree,
                     pixie::adapters::TreeDisplayFormat format,
@@ -34,6 +41,7 @@ std::string display(const Tree& tree,
     text.pop_back();
   return text;
 }
+
 size_t ordinal(nb::handle value) {
   if (!PyLong_Check(value.ptr()) || PyBool_Check(value.ptr()))
     throw nb::type_error("node IDs must be integers");
@@ -42,6 +50,13 @@ size_t ordinal(nb::handle value) {
     throw nb::python_error();
   return n;
 }
+
+std::optional<size_t> optional_ordinal(nb::object value) {
+  if (value.is_none())
+    return std::nullopt;
+  return ordinal(value);
+}
+
 auto numbers(nb::handle value) {
   if (!PyList_Check(value.ptr()) && !PyTuple_Check(value.ptr()))
     throw nb::type_error("expected a sequence of node IDs");
@@ -50,6 +65,7 @@ auto numbers(nb::handle value) {
     ids.push_back(ordinal(id));
   return ids;
 }
+
 OrderedAdjacency topology(nb::dict doc) {
   if (doc.size() != 1)
     throw std::invalid_argument(
@@ -77,6 +93,181 @@ OrderedAdjacency topology(nb::dict doc) {
   return children ? OrderedAdjacency(std::move(rows))
                   : OrderedAdjacency::from_edges(edges);
 }
+
+std::pair<std::string, std::vector<size_t>> encode_tree_string(
+    const RuntimeTree& t,
+    InputEncoding encoding) {
+  const size_t n = t.size();
+  if (n == 0)
+    return {{}, {}};
+
+  std::string raw;
+  std::vector<size_t> ids;
+  ids.reserve(n);
+
+  if (encoding == InputEncoding::BP) {
+    raw.reserve(2 * n);
+    std::vector<std::pair<size_t, bool>> stack{{*t.root(), true}};
+    while (!stack.empty()) {
+      auto [node, entering] = stack.back();
+      stack.pop_back();
+      if (!entering) {
+        raw.push_back(')');
+        continue;
+      }
+      raw.push_back('(');
+      ids.push_back(node);
+      stack.emplace_back(node, false);
+      auto children = t.children(node);
+      for (auto it = children.rbegin(); it != children.rend(); ++it)
+        stack.emplace_back(*it, true);
+    }
+  } else if (encoding == InputEncoding::DFUDS) {
+    raw.reserve(2 * n - 1);
+    std::vector<size_t> stack{*t.root()};
+    while (!stack.empty()) {
+      size_t node = stack.back();
+      stack.pop_back();
+      ids.push_back(node);
+      auto children = t.children(node);
+      raw.append(children.size(), '(');
+      raw.push_back(')');
+      for (auto it = children.rbegin(); it != children.rend(); ++it)
+        stack.push_back(*it);
+    }
+  } else {
+    raw.reserve(2 * n - 1);
+    std::vector<size_t> queue{*t.root()};
+    queue.reserve(n);
+    for (size_t i = 0; i < queue.size(); ++i) {
+      size_t node = queue[i];
+      ids.push_back(node);
+      auto children = t.children(node);
+      raw.append(children.size(), '(');
+      raw.push_back(')');
+      queue.insert(queue.end(), children.begin(), children.end());
+    }
+  }
+  return {std::move(raw), std::move(ids)};
+}
+
+std::string render_encoding(nb::object self_obj,
+                            const RuntimeTree& t,
+                            InputEncoding encoding,
+                            size_t start,
+                            std::optional<size_t> count,
+                            bool verbose,
+                            size_t max_nodes) {
+  if (verbose) {
+    if (max_nodes < 1)
+      throw std::invalid_argument("max_nodes must be positive");
+    if (t.size() == 0)
+      return {};
+    auto viz = nb::module_::import_("pixie.visualization");
+    if (encoding == InputEncoding::LOUDS) {
+      return nb::cast<std::string>(
+          viz.attr("_louds_verbose")(self_obj, max_nodes));
+    }
+    auto [raw, ids] = encode_tree_string(t, encoding);
+    return nb::cast<std::string>(viz.attr("_bracket_parentheses")(
+        raw, max_nodes, encoding == InputEncoding::DFUDS, ids));
+  }
+
+  auto [raw, _] = encode_tree_string(t, encoding);
+  if (start >= raw.size())
+    return {};
+  const size_t len =
+      std::min(count.value_or(raw.size() - start), raw.size() - start);
+  std::string out = raw.substr(start, len);
+  if (encoding == InputEncoding::LOUDS && start == 0 && len != 0)
+    out.insert(out.begin(), '(');
+  return out;
+}
+
+class TreeBuilder {
+  struct Record {
+    std::optional<size_t> parent;
+    std::vector<size_t> children;
+  };
+  std::optional<size_t> root_id_;
+  std::unordered_map<size_t, Record> nodes_;
+  size_t next_id_ = 0;
+
+  const Record& checked(size_t node) const {
+    auto it = nodes_.find(node);
+    if (it == nodes_.end())
+      throw nb::index_error("node ID not found in builder");
+    return it->second;
+  }
+
+ public:
+  explicit TreeBuilder(std::optional<size_t> root = 0) {
+    if (root) {
+      root_id_ = *root;
+      nodes_.emplace(*root, Record{std::nullopt, {}});
+    }
+  }
+
+  size_t add_node(std::optional<size_t> parent = std::nullopt,
+                  std::optional<size_t> node_id = std::nullopt) {
+    if (!parent) {
+      if (root_id_)
+        throw std::invalid_argument("builder already has a root");
+      size_t id = node_id.value_or(0);
+      root_id_ = id;
+      nodes_.emplace(id, Record{std::nullopt, {}});
+      return id;
+    }
+    auto pit = nodes_.find(*parent);
+    if (pit == nodes_.end())
+      throw nb::index_error("parent ID not found in builder");
+    size_t id = 0;
+    if (node_id) {
+      if (nodes_.contains(*node_id))
+        throw std::invalid_argument("node ID already exists in builder");
+      id = *node_id;
+    } else {
+      while (nodes_.contains(next_id_))
+        ++next_id_;
+      id = next_id_++;
+    }
+    nodes_.emplace(id, Record{*parent, {}});
+    nodes_.at(*parent).children.push_back(id);
+    return id;
+  }
+
+  size_t size() const { return nodes_.size(); }
+  std::optional<size_t> root() const { return root_id_; }
+  std::optional<size_t> parent(size_t node) const {
+    return checked(node).parent;
+  }
+  size_t degree(size_t node) const { return checked(node).children.size(); }
+  size_t child(size_t node, size_t index) const {
+    const auto& ch = checked(node).children;
+    if (index >= ch.size())
+      throw nb::index_error("child index out of range");
+    return ch[index];
+  }
+  std::vector<size_t> children(size_t node) const {
+    return checked(node).children;
+  }
+
+  std::pair<RuntimeTree, Perm> build(const std::string& to) const {
+    if (nodes_.empty())
+      return RuntimeTree::build(OrderedAdjacency(OrderedAdjacency::Rows{}), to);
+    const size_t n = nodes_.size();
+    OrderedAdjacency::Rows rows(n);
+    for (const auto& [id, rec] : nodes_) {
+      if (id >= n)
+        throw std::invalid_argument(
+            "node IDs must be dense integers in [0, len(builder)) before "
+            "build()");
+      rows[id] = rec.children;
+    }
+    return RuntimeTree::build(OrderedAdjacency(std::move(rows)), to);
+  }
+};
+
 template <class T>
 void bind_navigation(nb::class_<T>& cls) {
   using namespace nb::literals;
@@ -164,6 +355,7 @@ list[int]
 }
 
 }  // namespace
+
 void bind_tree_artifacts(nb::module_& m) {
   using namespace nb::literals;
   nb::class_<Perm>(
@@ -243,15 +435,18 @@ Returns
 -------
 Permutation
     Independently owned forward and inverse maps.)doc");
+
   auto tree_class = nb::class_<RuntimeTree>(
       m, "Tree",
       "Immutable ordered tree with integer node IDs and a "
       "selectable succinct encoding.");
+
   nb::class_<RuntimeRootIndex>(
       m, "NavigationIndex",
-      "Immutable root index shared by contexts of one artifact tree.")
+      "Immutable root index shared by contexts of one tree.")
       .def_prop_ro("allocated_bytes", &RuntimeRootIndex::allocated_bytes,
                    "Storage charged to the index budget.");
+
   auto part_class = nb::class_<RuntimeInspection>(
       m, "TreePart",
       "Independent inspection result using the source tree's exposed IDs.");
@@ -317,6 +512,7 @@ Returns
 -------
 bool
     True if all immediate children are represented.)doc");
+
   auto ctx_class = nb::class_<RuntimeTraversalContext>(
       m, "NavigationContext",
       "Caller-owned navigation cache for a tree with integer node IDs.");
@@ -359,6 +555,7 @@ Returns
 -------
 bool
     True on a cache hit or successful admission. A miss preserves the cache.)doc");
+
   tree_class
       .def(
           "root_navigation_index",
@@ -420,6 +617,146 @@ NavigationContext
           nb::kw_only(), "root"_a = nb::none(), "max_nodes"_a = 50,
           "Return Graphviz DOT for up to max_nodes nodes below and including "
           "root.")
+      .def(
+          "to_bp",
+          [](nb::object self, size_t start, std::optional<size_t> count,
+             bool verbose, size_t max_nodes) {
+            return render_encoding(self, nb::cast<const RuntimeTree&>(self),
+                                   InputEncoding::BP, start, count, verbose,
+                                   max_nodes);
+          },
+          "start"_a = 0, "count"_a = nb::none(), nb::kw_only(),
+          "verbose"_a = false, "max_nodes"_a = 25,
+          R"doc(Return the balanced-parentheses encoding string or bracket diagram.
+
+Parameters
+----------
+start : int, optional
+    Zero-based starting bit offset. Defaults to 0.
+count : int or None, optional
+    Maximum number of bits to return. None returns through the end.
+verbose : bool, optional
+    When True, return a box-drawing bracket diagram labeled with exposed node IDs.
+max_nodes : int, optional
+    Maximum number of nodes annotated when verbose=True. Defaults to 25.
+
+Returns
+-------
+str
+    Balanced-parentheses string or bounded bracket diagram.)doc")
+      .def(
+          "to_dfuds",
+          [](nb::object self, size_t start, std::optional<size_t> count,
+             bool verbose, size_t max_nodes) {
+            return render_encoding(self, nb::cast<const RuntimeTree&>(self),
+                                   InputEncoding::DFUDS, start, count, verbose,
+                                   max_nodes);
+          },
+          "start"_a = 0, "count"_a = nb::none(), nb::kw_only(),
+          "verbose"_a = false, "max_nodes"_a = 25,
+          R"doc(Return the DFUDS encoding string or bracket diagram.
+
+Parameters
+----------
+start : int, optional
+    Zero-based starting bit offset. Defaults to 0.
+count : int or None, optional
+    Maximum number of bits to return. None returns through the end.
+verbose : bool, optional
+    When True, return a box-drawing bracket diagram labeled with exposed node IDs.
+max_nodes : int, optional
+    Maximum number of nodes annotated when verbose=True. Defaults to 25.
+
+Returns
+-------
+str
+    DFUDS string without a leading sentinel, or bounded bracket diagram.)doc")
+      .def(
+          "to_louds",
+          [](nb::object self, size_t start, std::optional<size_t> count,
+             bool verbose, size_t max_nodes) {
+            return render_encoding(self, nb::cast<const RuntimeTree&>(self),
+                                   InputEncoding::LOUDS, start, count, verbose,
+                                   max_nodes);
+          },
+          "start"_a = 0, "count"_a = nb::none(), nb::kw_only(),
+          "verbose"_a = false, "max_nodes"_a = 25,
+          R"doc(Return the LOUDS encoding string or indented diagram.
+
+Parameters
+----------
+start : int, optional
+    Zero-based starting bit offset in the stored 2n - 1 bits. Defaults to 0.
+count : int or None, optional
+    Maximum number of stored bits to return. None returns through the end.
+verbose : bool, optional
+    When True, return an indented topology diagram labeled with exposed node IDs.
+max_nodes : int, optional
+    Maximum number of nodes displayed when verbose=True. Defaults to 25.
+
+Returns
+-------
+str
+    LOUDS string (with a display-only leading '(' when start=0 and non-empty),
+    or bounded indented diagram.)doc")
+      .def_static(
+          "from_bp",
+          [](const std::string& text) {
+            auto adj = parse_encoding_to_adjacency(text, InputEncoding::BP);
+            return RuntimeTree::build(adj, "bp").first;
+          },
+          "text"_a,
+          R"doc(Build a BP-encoded tree from balanced parentheses or binary 10.
+
+Parameters
+----------
+text : str
+    Balanced parentheses or binary 10 string (1=open, 0=close). Empty string
+    creates an empty tree.
+
+Returns
+-------
+Tree
+    Native BP-encoded tree with preorder node IDs.)doc")
+      .def_static(
+          "from_dfuds",
+          [](const std::string& text) {
+            auto adj = parse_encoding_to_adjacency(text, InputEncoding::DFUDS);
+            return RuntimeTree::build(adj, "dfuds").first;
+          },
+          "text"_a,
+          R"doc(Build a DFUDS-encoded tree from native preorder unary records.
+
+Parameters
+----------
+text : str
+    DFUDS string (degree ones then zero, in preorder, without a leading
+    sentinel) using parentheses or binary 10. Empty string creates an empty tree.
+
+Returns
+-------
+Tree
+    Native DFUDS-encoded tree with preorder node IDs.)doc")
+      .def_static(
+          "from_louds",
+          [](const std::string& text) {
+            auto adj = parse_encoding_to_adjacency(text, InputEncoding::LOUDS);
+            return RuntimeTree::build(adj, "louds").first;
+          },
+          "text"_a,
+          R"doc(Build a LOUDS-encoded tree from native BFS unary records.
+
+Parameters
+----------
+text : str
+    LOUDS string (degree ones then zero, in BFS order; optional leading
+    display opening) using parentheses or binary 10. Empty string creates an
+    empty tree.
+
+Returns
+-------
+Tree
+    Native LOUDS-encoded tree with BFS node IDs.)doc")
       .def_static(
           "from_json",
           [](nb::dict doc, const std::string& to,
@@ -494,7 +831,7 @@ to : {"bp", "dfuds", "louds", "fc"}
 Returns
 -------
 tuple[Tree, Permutation]
-    Native-numbered tree and mapping back to this tree’s exposed IDs.)doc")
+    Native-numbered tree and mapping back to this tree's exposed IDs.)doc")
       .def(
           "with_permutation", &RuntimeTree::with_permutation, "permutation"_a,
           R"doc(Share the tree and expose source numbering through the supplied mapping.
@@ -512,4 +849,124 @@ Tree
           "encoding", [](const RuntimeTree& t) { return t.encoding(); },
           "Native storage encoding.");
   bind_navigation(tree_class);
+
+  nb::class_<TreeBuilder>(
+      m, "TreeBuilder",
+      "Append-only mutable builder for constructing succinct trees with "
+      "integer node IDs.")
+      .def(
+          "__init__",
+          [](TreeBuilder* self, nb::object root) {
+            new (self) TreeBuilder(optional_ordinal(root));
+          },
+          "root"_a.none() = nb::int_(0),
+          R"doc(Create a builder with an optional initial root node ID.
+
+Parameters
+----------
+root : int or None, optional
+    Initial root node ID, or None to start with an empty builder. Defaults to 0.)doc")
+      .def(
+          "add_node",
+          [](TreeBuilder& b, nb::object parent, nb::object node_id) {
+            return b.add_node(optional_ordinal(parent),
+                              optional_ordinal(node_id));
+          },
+          "parent"_a.none() = nb::none(), "node_id"_a.none() = nb::none(),
+          R"doc(Append a node as the last child of parent (or as the root if parent is None).
+
+Parameters
+----------
+parent : int or None, optional
+    Existing parent node ID, or None when inserting the root into an empty builder.
+node_id : int or None, optional
+    Explicit non-negative node ID, or None to assign the next unused ID.
+
+Returns
+-------
+int
+    The inserted node's ID.)doc")
+      .def("__len__", &TreeBuilder::size)
+      .def_prop_ro("root", &TreeBuilder::root,
+                   "Root ID, or None for an empty builder.")
+      .def(
+          "parent",
+          [](const TreeBuilder& b, nb::int_ n) { return b.parent(ordinal(n)); },
+          "node"_a, R"doc(Return the parent ID, or None for the root.
+
+Parameters
+----------
+node : int
+    Existing node ID.
+
+Returns
+-------
+int or None
+    Parent ID, or None for the root.)doc")
+      .def(
+          "degree",
+          [](const TreeBuilder& b, nb::int_ n) { return b.degree(ordinal(n)); },
+          "node"_a, R"doc(Return the number of children of node.
+
+Parameters
+----------
+node : int
+    Existing node ID.
+
+Returns
+-------
+int
+    Number of children.)doc")
+      .def(
+          "child",
+          [](const TreeBuilder& b, nb::int_ n, nb::int_ i) {
+            return b.child(ordinal(n), ordinal(i));
+          },
+          "node"_a, "index"_a,
+          R"doc(Return the child ID at zero-based sibling index.
+
+Parameters
+----------
+node : int
+    Existing node ID.
+index : int
+    Zero-based child ordinal, less than the degree.
+
+Returns
+-------
+int
+    Child ID.)doc")
+      .def(
+          "children",
+          [](const TreeBuilder& b, nb::int_ n) {
+            return b.children(ordinal(n));
+          },
+          "node"_a, R"doc(Return child IDs in insertion order.
+
+Parameters
+----------
+node : int
+    Existing node ID.
+
+Returns
+-------
+list[int]
+    Children in insertion order.)doc")
+      .def(
+          "build",
+          [](const TreeBuilder& b, const std::string& to) {
+            return b.build(to);
+          },
+          "to"_a = "bp",
+          R"doc(Encode the built tree and return (tree, destination-to-builder permutation).
+
+Parameters
+----------
+to : {"bp", "dfuds", "louds", "fc"}, optional
+    Destination encoding. Defaults to bp.
+
+Returns
+-------
+tuple[Tree, Permutation]
+    Native-numbered succinct tree and mapping back to builder node IDs.)doc");
 }
