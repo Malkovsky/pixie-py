@@ -54,8 +54,9 @@ jobs:
       - name: Check core revision
         run: |
           python - <<'PY'
-          import os, subprocess, pixie
-          tag = os.environ["GITHUB_REF_NAME"]
+          import re, subprocess, pixie
+          with open("CMakeLists.txt", encoding="utf-8") as f:
+              tag = re.search(r"GIT_TAG\s+(\S+)", f.read()).group(1)
           refs = subprocess.check_output(["git", "ls-remote", "https://github.com/Malkovsky/pixie.git",
                                           f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"], text=True)
           expected = refs.splitlines()[-1].split()[0]
