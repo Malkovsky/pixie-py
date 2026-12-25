@@ -1,7 +1,6 @@
 """Import a numerical LightGBM stump, score rows and reload its archive.
 
-Build against a local core with decision_tree/model.h and the forest extra:
-PIXIE_SOURCE_DIR=/absolute/path/to/pixie uv pip install '.[forest]'
+Install the bindings with NumPy support: python -m pip install 'pixie-py[forest]'
 """
 from pathlib import Path
 from tempfile import TemporaryDirectory
