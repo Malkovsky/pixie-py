@@ -30,8 +30,16 @@ if(PIXIE_SOURCE_DIR)
     string(APPEND PIXIE_BUILD_REVISION "-dirty")
   endif()
 endif()
+# Override nanobind's -Os only for the translation unit instantiating forest kernels.
+set_source_files_properties(src/forest_bindings.cpp PROPERTIES COMPILE_OPTIONS
+  "$<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-O3>")
 function(add_pixie_bindings target)
   nanobind_add_module(${target} NB_STATIC src/bindings.cpp src/rmq_bindings.cpp src/tree_bindings.cpp)
+  # The published core pin predates the model API.
+  if(EXISTS "${pixie_SOURCE_DIR}/include/pixie/decision_tree/model.h")
+    target_sources(${target} PRIVATE src/forest_bindings.cpp)
+    target_compile_definitions(${target} PRIVATE PIXIE_PY_FOREST)
+  endif()
   target_compile_features(${target} PRIVATE cxx_std_20)
   target_include_directories(${target} PRIVATE "${pixie_SOURCE_DIR}/include")
   target_compile_definitions(${target} PRIVATE PIXIE_MODULE=${target}

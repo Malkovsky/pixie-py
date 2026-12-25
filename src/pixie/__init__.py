@@ -1,4 +1,5 @@
-"""Succinct ordered trees, bounded traversal, and static RMQ bindings for Pixie."""
+"""Succinct trees, decision forests and static RMQ bindings for Pixie."""
+from . import _core
 from ._core import (
     NavigationContext,
     NavigationIndex,
@@ -43,6 +44,11 @@ __all__ = [
     "to_dot",
     "visualize",
 ]
+
+if hasattr(_core, "DecisionForest"):
+    from ._forest import DecisionForest
+
+    __all__.append("DecisionForest")
 
 # Nanobind formats signatures and argument errors from each type's module.
 # Keep the compiled extension an implementation detail.

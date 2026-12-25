@@ -15,7 +15,8 @@ Repository = "https://github.com/Malkovsky/pixie-py"
 Issues = "https://github.com/Malkovsky/pixie-py/issues"
 
 [project.optional-dependencies]
-test = ["pytest>=8"]
+test = ["pytest>=8", "numpy>=1.23"]
+forest = ["numpy>=1.23"]
 visualization = ["graphviz>=0.20"]
 
 [tool.scikit-build]
