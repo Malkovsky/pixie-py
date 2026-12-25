@@ -7,8 +7,6 @@ import pytest
 
 import pixie
 
-if not hasattr(pixie, "DecisionForest"):
-    pytest.skip("core pin predates DecisionForest", allow_module_level=True)
 Forest = pixie.DecisionForest
 
 LIGHTGBM = """tree

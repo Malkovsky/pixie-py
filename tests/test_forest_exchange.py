@@ -10,7 +10,6 @@ import pytest
 import pixie
 
 
-@pytest.mark.skipif(not hasattr(pixie, "DecisionForest"), reason="core pin predates DecisionForest")
 def test_exported_forests(tmp_path):
     np = pytest.importorskip("numpy")
     root = Path(__file__).parent / "forest_fixtures"

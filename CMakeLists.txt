@@ -9,7 +9,7 @@ set(PIXIE_SOURCE_DIR "$ENV{PIXIE_SOURCE_DIR}" CACHE PATH "Optional local Pixie c
 # Consume public headers without importing the core's native CPU flags or tests.
 FetchContent_Declare(pixie
   GIT_REPOSITORY https://github.com/Malkovsky/pixie.git
-  GIT_TAG v1.2.0
+  GIT_TAG v1.3.0
   GIT_SHALLOW TRUE
   GIT_SUBMODULES ""
   SOURCE_SUBDIR pixie-py-headers-only)
@@ -35,11 +35,8 @@ set_source_files_properties(src/forest_bindings.cpp PROPERTIES COMPILE_OPTIONS
   "$<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-O3>")
 function(add_pixie_bindings target)
   nanobind_add_module(${target} NB_STATIC src/bindings.cpp src/rmq_bindings.cpp src/tree_bindings.cpp)
-  # The published core pin predates the model API.
-  if(EXISTS "${pixie_SOURCE_DIR}/include/pixie/decision_tree/model.h")
-    target_sources(${target} PRIVATE src/forest_bindings.cpp)
-    target_compile_definitions(${target} PRIVATE PIXIE_PY_FOREST)
-  endif()
+  target_sources(${target} PRIVATE src/forest_bindings.cpp)
+  target_compile_definitions(${target} PRIVATE PIXIE_PY_FOREST)
   target_compile_features(${target} PRIVATE cxx_std_20)
   target_include_directories(${target} PRIVATE "${pixie_SOURCE_DIR}/include")
   target_compile_definitions(${target} PRIVATE PIXIE_MODULE=${target}
