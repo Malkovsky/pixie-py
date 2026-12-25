@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ._core import DecisionForest
-from ._forest_import import _import
+from ._forest_import import _context, _parse
 
 
 def load(path, *, source=None, optimization="balanced", fuse_weights=None):
@@ -42,7 +42,9 @@ def load(path, *, source=None, optimization="balanced", fuse_weights=None):
         raise ValueError("source is required for external model files")
     if source in (None, "pixie"):
         return DecisionForest._restore(data, optimization, fuse_weights)
-    return _import(data, source, fuse_weights is not False, optimization)
+    with _context(source):
+        descriptor = _parse(data, source)
+        return DecisionForest._import(source, descriptor, fuse_weights is not False, optimization)
 
 
 def from_model(model, *, source, optimization="balanced", fuse_weights=True):
@@ -152,62 +154,64 @@ def validate_input(self, x, *, feature_names=None, sparse_missing=None):
             raise ValueError("feature names do not match training order")
 
 
-def _predict(model, x, tree_limit, out, sparse_missing, per_tree, accumulation):
+def _predict(self, x, tree_limit, out, sparse_missing, per_tree, accumulation):
     import numpy as np
 
     if accumulation not in ("fast", "accurate"):
         raise ValueError("accumulation must be fast or accurate")
-    k = model.tree_count
-    if tree_limit is not None:
+    if tree_limit is None:
+        k = self.tree_count
+    else:
         if isinstance(tree_limit, (bool, np.bool_)):
             raise TypeError("tree_limit must be an integer")
         k = operator.index(tree_limit)
-        if not 0 <= k <= model.tree_count:
+        if not 0 <= k <= self.tree_count:
             raise ValueError("tree_limit outside [0, tree_count]")
-    # Only plain ndarrays can skip normalization. Subclasses may carry masks.
+    # Subclasses can carry masks. Only plain arrays bypass the adapters.
+    precision = self.precision
     ready = (type(x) is np.ndarray and sparse_missing is None and x.ndim == 2
-             and x.shape[1] == model.feature_count and x.flags.c_contiguous
-             and x.flags.aligned and x.dtype == model.precision)
+             and x.shape[1] == self.feature_count and x.flags.c_contiguous
+             and x.flags.aligned and x.dtype == precision)
     if not ready:
-        x, missing = _input(model, x, sparse_missing)
-    else:
-        missing = None
+        x, sparse_missing = _input(self, x, sparse_missing)
     n, width = x.shape
-    columns = model._prefix_width(k) if per_tree else model.output_count
+    columns = self._prefix_width(k) if per_tree else self.output_count
     shape = (n, columns) if per_tree or columns != 1 else (n,)
     if out is None:
         out = np.empty(shape, dtype=np.float64)
     else:
-        if (type(out) is not np.ndarray and
-                (not isinstance(out, np.ndarray) or np.ma.isMaskedArray(out))):
-            raise TypeError("out must be a float64 NumPy array")
-        if out.dtype != np.float64:
+        if (not isinstance(out, np.ndarray) or out.dtype != np.float64
+                or (type(out) is not np.ndarray and np.ma.isMaskedArray(out))):
             raise TypeError("out must be a float64 NumPy array")
         if not out.flags.carray or out.shape != shape:
             raise ValueError(f"out must be writable, aligned, C-contiguous with shape {shape}")
-        # The native scorer checks contiguous ranges. Check the original
-        # storage here only when conversion could hide an overlap.
+        # Native scoring checks contiguous ranges before writing. Conversion
+        # could hide an overlap, so check the original storage first.
         if not ready:
-            arrays = (x.data, x.indices, x.indptr) if missing else (x,)
+            arrays = (x.data, x.indices, x.indptr) if sparse_missing else (x,)
             if any(np.may_share_memory(out, a) for a in arrays):
                 raise ValueError("out must not overlap the input")
     result = out if type(out) is np.ndarray else np.asarray(out)
     accurate = accumulation == "accurate"
-    if missing is None:
+    if sparse_missing is None:
         if not ready:
-            x = np.require(x, dtype=model.precision, requirements=["C", "A"])
-        model._score(x, result, k, per_tree, accurate)
-    else:
-        # Assign stored entries directly: toarray() loses the distinction
-        # between absent entries and explicitly stored zeros.
-        buffer = np.empty((min(n, 1024), width), dtype=model.precision)
-        for start in range(0, n, 1024):
-            stop = min(start + 1024, n)
-            batch = buffer[:stop - start]
-            batch.fill(np.nan if missing == "nan" else 0)
-            block = x[start:stop].tocoo()
-            batch[block.row, block.col] = block.data
-            model._score(batch, result[start:stop], k, per_tree, accurate)
+            x = np.asarray(x, dtype=precision, order="C")
+            if not x.flags.aligned:
+                x = x.copy()
+        self._score(x, result, k, per_tree, accurate)
+        return out
+
+    # Assign stored entries directly: toarray() loses the distinction
+    # between absent entries and explicitly stored zeros.
+    fill = np.nan if sparse_missing == "nan" else 0
+    buffer = np.empty((min(n, 1024), width), dtype=precision)
+    for start in range(0, n, 1024):
+        stop = min(start + 1024, n)
+        batch = buffer[:stop - start]
+        batch.fill(fill)
+        block = x[start:stop].tocoo()
+        batch[block.row, block.col] = block.data
+        self._score(batch, result[start:stop], k, per_tree, accurate)
     return out
 
 
@@ -240,10 +244,3 @@ def predict_per_tree(self, x, *, tree_limit=None, out=None, sparse_missing=None)
         For an incompatible dtype or noninteger prefix.
     """
     return _predict(self, x, tree_limit, out, sparse_missing, True, "fast")
-
-
-DecisionForest.load = staticmethod(load)
-DecisionForest.from_model = staticmethod(from_model)
-DecisionForest.validate_input = validate_input
-DecisionForest._predict = _predict
-DecisionForest.predict_per_tree = predict_per_tree

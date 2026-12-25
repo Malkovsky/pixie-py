@@ -2,8 +2,6 @@
 import json
 from contextlib import contextmanager
 
-from ._core import DecisionForest
-
 
 @contextmanager
 def _context(location):
@@ -202,13 +200,10 @@ def _catboost(doc):
                 extra=json.dumps(extra) if extra else "")
 
 
-def _import(data, source, fuse_weights, optimization):
-    with _context(source):
-        if source == "lightgbm":
-            descriptor = _lightgbm(data)
-        elif source in ("xgboost", "catboost"):
-            doc = json.loads(data, object_pairs_hook=_unique)
-            descriptor = _xgboost(doc) if source == "xgboost" else _catboost(doc)
-        else:
-            raise ValueError("source must be lightgbm, xgboost or catboost")
-        return DecisionForest._import(source, descriptor, fuse_weights, optimization)
+def _parse(data, source):
+    if source == "lightgbm":
+        return _lightgbm(data)
+    if source in ("xgboost", "catboost"):
+        doc = json.loads(data, object_pairs_hook=_unique)
+        return _xgboost(doc) if source == "xgboost" else _catboost(doc)
+    raise ValueError("source must be lightgbm, xgboost or catboost")

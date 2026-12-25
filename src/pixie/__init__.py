@@ -46,8 +46,14 @@ __all__ = [
 ]
 
 if hasattr(_core, "DecisionForest"):
-    from ._forest import DecisionForest
+    from ._core import DecisionForest
+    from . import _forest
 
+    DecisionForest.load = staticmethod(_forest.load)
+    DecisionForest.from_model = staticmethod(_forest.from_model)
+    DecisionForest.validate_input = _forest.validate_input
+    DecisionForest.predict_per_tree = _forest.predict_per_tree
+    DecisionForest._predict = _forest._predict
     __all__.append("DecisionForest")
 
 # Nanobind formats signatures and argument errors from each type's module.
