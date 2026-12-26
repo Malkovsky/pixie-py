@@ -48,7 +48,9 @@ jobs:
           name: release-distributions
           path: dist
       - name: Install the release archive
-        run: python -m pip install dist/*.tar.gz pytest -Cbuild.tool-args=-j2
+        run: |
+          archive=(dist/*.tar.gz)
+          python -m pip install "${archive[0]}[test]" -Cbuild.tool-args=-j2
       - run: python -m pytest
       - run: python examples/louds.py
       - name: Check core revision
@@ -74,7 +76,7 @@ jobs:
           CIBW_SKIP: "*t-*"
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_ENVIRONMENT: CMAKE_ARGS="-DPIXIE_PY_DISPATCH=ON" CMAKE_BUILD_PARALLEL_LEVEL=2
-          CIBW_TEST_REQUIRES: pytest
+          CIBW_TEST_EXTRAS: test
           CIBW_TEST_COMMAND: "python -m pytest {project}/tests"
       - uses: actions/upload-artifact@v4
         with:
